@@ -1,3 +1,5 @@
+import { toast } from "sonner";
+import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Card } from "@/components/ui/card";
 import type { Agent } from "@/lib/mams-mock";
@@ -19,7 +21,16 @@ const statusLabel = {
   paused: "Pausado",
 };
 
-export function AgentGrid({ agents, onChange }: { agents: Agent[]; onChange: () => void }) {
+export function AgentGrid({
+  agents,
+  onChange,
+  canReview,
+}: {
+  agents: Agent[];
+  onChange: () => void;
+  canReview: boolean;
+}) {
+  const queryClient = useQueryClient();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = agents.find((a) => a.id === selectedId) ?? null;
 
@@ -70,16 +81,26 @@ export function AgentGrid({ agents, onChange }: { agents: Agent[]; onChange: () 
       </div>
       <AgentDetailSheet
         agent={selected}
+        canReview={canReview}
         onOpenChange={(o) => !o && setSelectedId(null)}
         onTogglePause={async () => {
           if (!selected) return;
-          await setAgentPaused(selected, !selected.paused);
-          onChange();
+          try {
+            await setAgentPaused(selected, !selected.paused);
+            onChange();
+          } catch (e) {
+            toast.error(e instanceof Error ? e.message : "No se pudo cambiar el agente.");
+          }
         }}
         onForce={async () => {
           if (!selected) return;
-          await forceAgentRun(selected);
-          onChange();
+          try {
+            await forceAgentRun(selected);
+            await queryClient.invalidateQueries({ queryKey: ["human-approvals"] });
+            onChange();
+          } catch (e) {
+            toast.error(e instanceof Error ? e.message : "No se pudo solicitar la ejecución.");
+          }
         }}
       />
     </Card>

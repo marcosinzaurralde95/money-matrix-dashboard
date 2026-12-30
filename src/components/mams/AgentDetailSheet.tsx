@@ -28,12 +28,19 @@ function seeded(id: string) {
 
 interface Props {
   agent: Agent | null;
+  canReview: boolean;
   onOpenChange: (open: boolean) => void;
   onTogglePause: () => void | Promise<void>;
   onForce: () => void | Promise<void>;
 }
 
-export function AgentDetailSheet({ agent, onOpenChange, onTogglePause, onForce }: Props) {
+export function AgentDetailSheet({
+  agent,
+  onOpenChange,
+  onTogglePause,
+  onForce,
+  canReview,
+}: Props) {
   const paused = !!agent?.paused;
   const forcedAt = agent?.forcedAt;
   const [tasks, setTasks] = useState<AgentTask[]>([]);
@@ -83,11 +90,21 @@ export function AgentDetailSheet({ agent, onOpenChange, onTogglePause, onForce }
             </SheetHeader>
 
             <div className="flex gap-2 px-4">
-              <Button variant={paused ? "default" : "outline"} size="sm" onClick={onTogglePause}>
+              <Button
+                variant={paused ? "default" : "outline"}
+                size="sm"
+                disabled={!canReview}
+                onClick={onTogglePause}
+              >
                 {paused ? <Play className="size-4" /> : <Pause className="size-4" />}
                 {paused ? "Reanudar" : "Pausar"}
               </Button>
-              <Button size="sm" variant="secondary" onClick={onForce} disabled={paused}>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={onForce}
+                disabled={paused || !canReview}
+              >
                 <Zap className="size-4" /> Forzar ejecución
               </Button>
             </div>

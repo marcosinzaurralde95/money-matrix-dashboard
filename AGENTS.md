@@ -45,3 +45,6 @@ Código más una línea de contexto. Sin encabezados decorativos ni emojis. Camb
 
 ## 10. Activación
 Confirma: "Configuración cargada. Stack del proyecto detectado." Una instrucción puntual de Marcos prevalece.
+
+## Approval architecture
+- All agent operations and critical setting changes use the approval RPC boundary; database operations authorize reviewers and atomically persist decisions, tasks, alternatives and activity so clients cannot bypass review.

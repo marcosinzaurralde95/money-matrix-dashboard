@@ -1,3 +1,6 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { fetchApprovalDashboard, fetchReviewerAccess } from "@/lib/approvals";
 import { createFileRoute } from "@tanstack/react-router";
 import { Header } from "@/components/mams/Header";
 import { MetricCard } from "@/components/mams/MetricCard";
@@ -12,8 +15,25 @@ import { useMamsData } from "@/hooks/useMamsData";
 import { TARGETS } from "@/lib/mams-mock";
 
 export const Route = createFileRoute("/")({
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { approvalStatus?: string; approvalPage?: number } => ({
+    ...(typeof search["approvalStatus"] === "string"
+      ? { approvalStatus: search["approvalStatus"] }
+      : {}),
+    ...(Number.isFinite(Number(search["approvalPage"]))
+      ? { approvalPage: Number(search["approvalPage"]) }
+      : {}),
+  }),
   head: () => ({
     meta: [
+      { property: "og:title", content: "MAMS — Cola de Aprobaciones Humanas" },
+      {
+        property: "og:description",
+        content: "Supervisión humana, agentes y actividad del sistema MAMS.",
+      },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
       { title: "MAMS — Sistema Matricial Agéntico de Dinero" },
       {
         name: "description",
@@ -25,32 +45,60 @@ export const Route = createFileRoute("/")({
 });
 
 function Dashboard() {
+  const search = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const queryClient = useQueryClient();
+  const status = ["pendiente", "aprobado", "rechazado", "todos"].includes(
+    search.approvalStatus ?? "",
+  )
+    ? search.approvalStatus!
+    : "pendiente";
+  const page = Math.max(1, Math.floor(search.approvalPage ?? 1));
+  const access = useQuery({
+    queryKey: ["approval-access"],
+    queryFn: fetchReviewerAccess,
+    retry: false,
+  });
+  const approvals = useQuery({
+    queryKey: ["human-approvals", status, page],
+    queryFn: () => fetchApprovalDashboard(status, page),
+    enabled: access.data?.canReview === true,
+    retry: false,
+  });
   const {
     agents,
     alerts,
     activity,
-    pendingApprovals,
     health,
     revenueSeries,
     revenue,
     settings,
     updateSettings,
-    approvePending,
-    rejectPending,
     refresh,
     error,
-  } = useMamsData();
+  } = useMamsData(access.data?.canReview === true);
 
   return (
     <div className="min-h-screen bg-background text-foreground">
       <Header
         settings={settings}
-        onChange={(p) => void updateSettings(p)}
+        onChange={(p) => {
+          void updateSettings(p)
+            .then(async () => {
+              toast.success("Cambio enviado a aprobación humana.");
+              await queryClient.invalidateQueries({ queryKey: ["human-approvals"] });
+            })
+            .catch((e: unknown) =>
+              toast.error(e instanceof Error ? e.message : "No se pudo solicitar el cambio."),
+            );
+        }}
         agents={agents}
         alerts={alerts}
         activity={activity}
         revenue={revenue}
-        pendingApprovals={pendingApprovals}
+        pendingApprovals={approvals.data?.items ?? []}
+        canReview={access.data?.canReview === true}
+        pendingCount={approvals.data?.metrics.pending}
       />
       {error && (
         <div className="mx-6 mt-4 rounded-md border border-destructive/50 bg-destructive/10 px-4 py-2 text-xs text-destructive">
@@ -94,17 +142,39 @@ function Dashboard() {
 
         <section className="grid grid-cols-1 gap-4">
           <PendingApprovals
-            items={pendingApprovals}
-            onApprove={approvePending}
-            onReject={rejectPending}
+            data={approvals.data}
+            status={status}
+            page={page}
+            onFilter={(approvalStatus) => {
+              void navigate({ search: (prev) => ({ ...prev, approvalStatus, approvalPage: 1 }) });
+            }}
+            onPage={(approvalPage) => {
+              void navigate({ search: (prev) => ({ ...prev, approvalPage }) });
+            }}
+            canReview={access.data?.canReview === true}
+            signedIn={access.data?.signedIn === true}
+            loading={access.isPending || approvals.isLoading}
+            error={access.error?.message ?? approvals.error?.message ?? null}
+            onRefresh={refresh}
           />
         </section>
 
         <section className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           <div className="lg:col-span-2">
-            <AgentGrid agents={agents} onChange={refresh} />
+            <AgentGrid
+              agents={agents}
+              onChange={refresh}
+              canReview={access.data?.canReview === true}
+            />
           </div>
-          <AutonomySettings settings={settings} onSave={updateSettings} />
+          <AutonomySettings
+            settings={settings}
+            canReview={access.data?.canReview === true}
+            onSave={async (patch) => {
+              await updateSettings(patch);
+              await queryClient.invalidateQueries({ queryKey: ["human-approvals"] });
+            }}
+          />
         </section>
 
         <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">

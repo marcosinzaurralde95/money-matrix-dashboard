@@ -123,7 +123,7 @@ export async function executeAgentReasoning(
 
   if (domain.monetaryGenerator && Math.random() < 0.65) {
     const calculatedAmount = domain.monetaryGenerator();
-    if (calculatedAmount > autoApprovalLimit || calculatedAmount >= humanApprovalAbove) {
+    if (calculatedAmount > Math.min(100, autoApprovalLimit)) {
       requiresHumanApproval = true;
       approvalAmount = calculatedAmount;
     } else {

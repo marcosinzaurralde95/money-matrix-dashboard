@@ -1,6 +1,8 @@
 import { supabase } from "@/integrations/supabase/client";
 import type { Agent, Alert, ActivityEntry, Severity, AgentStatus } from "@/lib/mams-mock";
 import { executeAgentReasoning } from "@/lib/ai-agent-engine";
+import { approvalRpc, submitAgentAction } from "./approvals";
+export type { PendingApproval } from "./approval-rules";
 
 export type Mode = "Autónomo" | "Supervisado" | "Depuración";
 
@@ -18,18 +20,6 @@ export interface AgentTask {
   name: string;
   status: string;
   ts: number;
-}
-
-export interface PendingApproval {
-  id: string;
-  agentId: string | null;
-  agentName: string;
-  action: string;
-  amount: number;
-  status: "pending" | "approved" | "rejected";
-  requestedAt: number;
-  reviewedAt?: number;
-  reviewedBy?: string;
 }
 
 export interface RevenueSummary {
@@ -86,77 +76,6 @@ export async function fetchActivity(): Promise<ActivityEntry[]> {
   }));
 }
 
-export async function fetchPendingApprovals(): Promise<PendingApproval[]> {
-  const { data, error } = await supabase
-    .from("pending_approvals")
-    .select("*")
-    .eq("status", "pending")
-    .order("requested_at", { ascending: false })
-    .limit(15);
-  if (error) return [];
-  return (data || []).map((p) => ({
-    id: p.id,
-    agentId: p.agent_id,
-    agentName: p.agent_name,
-    action: p.action,
-    amount: Number(p.amount),
-    status: p.status as "pending" | "approved" | "rejected",
-    requestedAt: ts(p.requested_at),
-    reviewedAt: p.reviewed_at ? ts(p.reviewed_at) : undefined,
-    reviewedBy: p.reviewed_by ?? undefined,
-  }));
-}
-
-export async function approvePendingRequest(id: string, reviewer = "Admin") {
-  const now = new Date().toISOString();
-
-  // Get item
-  const { data: item } = await supabase.from("pending_approvals").select("*").eq("id", id).single();
-
-  if (!item) return;
-
-  // Mark approved
-  await supabase
-    .from("pending_approvals")
-    .update({ status: "approved", reviewed_at: now, reviewed_by: reviewer })
-    .eq("id", id);
-
-  // If there's an amount, record transaction
-  if (item.amount > 0) {
-    await supabase.from("transactions").insert({
-      agent_id: item.agent_id,
-      amount: Number(item.amount),
-      description: `[Aprobado por ${reviewer}] ${item.action}`,
-    });
-  }
-
-  // Log activity
-  await supabase.from("activity_log").insert({
-    agent_id: item.agent_id,
-    agent_name: item.agent_name,
-    action: `Aprobado por ${reviewer}: $${item.amount}`,
-  });
-}
-
-export async function rejectPendingRequest(id: string, reviewer = "Admin") {
-  const now = new Date().toISOString();
-
-  const { data: item } = await supabase.from("pending_approvals").select("*").eq("id", id).single();
-
-  if (!item) return;
-
-  await supabase
-    .from("pending_approvals")
-    .update({ status: "rejected", reviewed_at: now, reviewed_by: reviewer })
-    .eq("id", id);
-
-  await supabase.from("activity_log").insert({
-    agent_id: item.agent_id,
-    agent_name: item.agent_name,
-    action: `Rechazado por ${reviewer}: ${item.action}`,
-  });
-}
-
 export async function fetchSettings(): Promise<Settings> {
   const { data, error } = await supabase.from("system_settings").select("*").eq("id", 1).single();
   if (error) throw error;
@@ -171,11 +90,14 @@ export async function fetchSettings(): Promise<Settings> {
 }
 
 export async function saveSettings(patch: Partial<Settings>) {
-  const { error } = await supabase
-    .from("system_settings")
-    .update({ ...patch, updated_at: new Date().toISOString() })
-    .eq("id", 1);
-  if (error) throw error;
+  await submitAgentAction(
+    "director",
+    `Cambio solicitado de configuración: ${JSON.stringify(patch)}`,
+    0,
+    "cambio_configuracion",
+    false,
+    patch,
+  );
 }
 
 export async function fetchRevenue(): Promise<{
@@ -221,105 +143,43 @@ export async function fetchAgentTasks(agentId: string): Promise<AgentTask[]> {
 }
 
 export async function setAgentPaused(agent: Agent, paused: boolean) {
-  const { error } = await supabase.from("agents").update({ paused }).eq("id", agent.id);
-  if (error) throw error;
-  await supabase.from("activity_log").insert({
-    agent_id: agent.id,
-    agent_name: agent.name,
-    action: paused ? "Pausado manualmente" : "Reanudado manualmente",
+  await approvalRpc("control_approval_agent", {
+    p_agent_id: agent.id,
+    p_paused: paused,
+    p_force: false,
   });
 }
 
 export async function forceAgentRun(agent: Agent) {
-  const now = new Date().toISOString();
-  const { error } = await supabase
-    .from("agents")
-    .update({
-      forced_at: now,
-      status: "active",
-      last_action: "Ejecución forzada manualmente",
-      last_action_at: now,
-    })
-    .eq("id", agent.id);
-  if (error) throw error;
-  await Promise.all([
-    supabase
-      .from("agent_tasks")
-      .insert({ agent_id: agent.id, name: "Ejecución forzada manualmente", status: "en curso" }),
-    supabase.from("activity_log").insert({
-      agent_id: agent.id,
-      agent_name: agent.name,
-      action: "Ejecución forzada manualmente",
-    }),
-  ]);
+  await approvalRpc("control_approval_agent", {
+    p_agent_id: agent.id,
+    p_paused: null,
+    p_force: true,
+  });
+  const result = await executeAgentReasoning(agent, 100, 1000);
+  await submitAgentAction(
+    agent.id,
+    result.action,
+    result.approvalAmount ?? result.amount ?? 0,
+    agent.id === "marketer" ? "gasto_campana" : "movimiento_fondos",
+  );
 }
 
-const pick = <T>(a: T[]) => a[Math.floor(Math.random() * a.length)];
-
 export async function simulateTick(agents: Agent[]) {
-  const settings = await fetchSettings().catch(() => null);
-  if (settings?.kill_switch) return;
-
+  const settings = await fetchSettings();
+  if (settings.kill_switch) return;
   const candidates = agents.filter((a) => !a.paused);
   if (!candidates.length) return;
-
-  const agent = pick(candidates);
-  const autoApprovalLimit = settings?.auto_approval_limit ?? 100;
-  const humanApprovalAbove = settings?.human_approval_above ?? 1000;
-
-  const result = await executeAgentReasoning(agent, autoApprovalLimit, humanApprovalAbove);
-
-  const jobs: PromiseLike<unknown>[] = [];
-  const now = new Date().toISOString();
-
-  if (result.requiresHumanApproval && result.approvalAmount) {
-    jobs.push(
-      supabase.from("pending_approvals").insert({
-        agent_id: agent.id,
-        agent_name: agent.name,
-        action: result.action,
-        amount: result.approvalAmount,
-        status: "pending",
-      }),
-    );
-  } else if (result.amount && result.amount > 0) {
-    jobs.push(
-      supabase.from("transactions").insert({
-        agent_id: agent.id,
-        amount: result.amount,
-        description: `${agent.name}: ${result.action}`,
-      }),
-    );
-  }
-
-  jobs.push(
-    supabase
-      .from("agents")
-      .update({ status: result.status, last_action: result.action, last_action_at: now })
-      .eq("id", agent.id),
+  const agent = candidates[Math.floor(Math.random() * candidates.length)];
+  const result = await executeAgentReasoning(
+    agent,
+    Math.min(100, settings.auto_approval_limit),
+    settings.human_approval_above,
   );
-
-  jobs.push(
-    supabase
-      .from("activity_log")
-      .insert({ agent_id: agent.id, agent_name: agent.name, action: result.action }),
+  await submitAgentAction(
+    agent.id,
+    result.action,
+    result.approvalAmount ?? result.amount ?? 0,
+    agent.id === "marketer" ? "gasto_campana" : "movimiento_fondos",
   );
-
-  jobs.push(
-    supabase.from("agent_tasks").insert({
-      agent_id: agent.id,
-      name: result.action,
-      status: result.status === "error" ? "fallida" : "completada",
-    }),
-  );
-
-  if (result.alert) {
-    jobs.push(
-      supabase
-        .from("alerts")
-        .insert({ severity: result.alert.severity, message: result.alert.message }),
-    );
-  }
-
-  await Promise.all(jobs);
 }

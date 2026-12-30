@@ -5,7 +5,10 @@ import { Input } from "@/components/ui/input";
 import type { Settings } from "@/lib/mams-db";
 
 type Key =
-  "auto_approval_limit" | "human_approval_above" | "max_daily_budget" | "max_concurrent_agents";
+  | "auto_approval_limit"
+  | "human_approval_above"
+  | "max_daily_budget"
+  | "max_concurrent_agents";
 
 const fields: { key: Key; label: string; desc: string; money: boolean }[] = [
   {
@@ -37,8 +40,10 @@ const fields: { key: Key; label: string; desc: string; money: boolean }[] = [
 export function AutonomySettings({
   settings,
   onSave,
+  canReview,
 }: {
   settings: Settings | null;
+  canReview: boolean;
   onSave: (patch: Partial<Settings>) => Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
@@ -61,7 +66,7 @@ export function AutonomySettings({
     const patch: Partial<Settings> = {};
     for (const f of fields) {
       const n = Number(draft[f.key]);
-      if (!Number.isFinite(n) || n < 0) {
+      if (!Number.isFinite(n) || n < 0 || (!f.money && (n < 1 || !Number.isInteger(n)))) {
         setMsg(`Valor inválido en "${f.label}"`);
         return;
       }
@@ -71,7 +76,9 @@ export function AutonomySettings({
     try {
       await onSave(patch);
       setEditing(false);
-      setMsg("Cambios guardados");
+      setMsg(
+        "Cambio enviado a aprobación humana. Los ajustes vigentes se mantienen hasta autorizarlo.",
+      );
     } catch {
       setMsg("No se pudieron guardar los cambios");
     } finally {
@@ -83,7 +90,7 @@ export function AutonomySettings({
     <Card className="p-4 bg-card border-border">
       <div className="flex items-center justify-between mb-4">
         <h3 className="text-sm font-semibold text-foreground">Configuración de Autonomía</h3>
-        {settings && !editing && (
+        {settings && canReview && !editing && (
           <Button
             size="sm"
             variant="outline"

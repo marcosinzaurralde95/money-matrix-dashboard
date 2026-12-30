@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
@@ -23,6 +22,8 @@ interface HeaderProps {
   activity: ActivityEntry[];
   revenue: RevenueSummary;
   pendingApprovals: PendingApproval[];
+  canReview: boolean;
+  pendingCount?: number;
 }
 
 export function Header({
@@ -33,13 +34,14 @@ export function Header({
   activity,
   revenue,
   pendingApprovals,
+  canReview,
+  pendingCount,
 }: HeaderProps) {
-  const [userRole, setUserRole] = useState<"Admin" | "Espectador">("Admin");
   const mode: Mode = settings?.mode ?? "Autónomo";
   const killed = settings?.kill_switch ?? false;
 
   const setMode = (m: Mode) => {
-    if (userRole !== "Admin") {
+    if (!canReview) {
       alert("Se requieren permisos de Administrador para cambiar el modo de operación.");
       return;
     }
@@ -47,7 +49,7 @@ export function Header({
   };
 
   const setKilled = (k: boolean) => {
-    if (userRole !== "Admin") {
+    if (!canReview) {
       alert("Se requieren permisos de Administrador para activar el interruptor de emergencia.");
       return;
     }
@@ -118,24 +120,18 @@ export function Header({
             </DropdownMenuContent>
           </DropdownMenu>
 
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-8 gap-1.5 text-xs border border-border/60"
-            onClick={() => setUserRole(userRole === "Admin" ? "Espectador" : "Admin")}
-          >
-            {userRole === "Admin" ? (
-              <ShieldCheck className="size-3.5 text-emerald-400" />
-            ) : (
-              <UserCheck className="size-3.5 text-sky-400" />
-            )}
-            {userRole === "Admin" ? "Rol: Admin" : "Rol: Espectador"}
-          </Button>
+          <Badge variant="outline">
+            {canReview ? "Rol: Administrador" : "Acceso de solo lectura"}
+          </Badge>
+          <Badge variant="outline" className="text-amber-500 border-amber-500/30">
+            {pendingCount === undefined ? "— pendientes" : `${pendingCount} pendientes`}
+          </Badge>
 
           <div className="flex items-center gap-1.5 rounded-md border border-border bg-background/40 p-0.5">
             {modes.map((m) => (
               <button
                 key={m}
+                disabled={!canReview || !settings}
                 onClick={() => setMode(m)}
                 className={`px-2.5 py-1 text-[11px] rounded font-medium transition-colors ${
                   mode === m
@@ -163,6 +159,8 @@ export function Header({
               {killed ? "DETENIDO" : "Interruptor"}
             </span>
             <Switch
+              aria-label="Interruptor de emergencia"
+              disabled={!canReview || !settings}
               checked={killed}
               onCheckedChange={setKilled}
               className="data-[state=checked]:bg-red-500"

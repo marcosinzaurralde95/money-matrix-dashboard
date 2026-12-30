@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { executeAgentReasoning } from "./ai-agent-engine";
 import type { Agent } from "./mams-mock";
 
@@ -20,18 +20,14 @@ describe("AI Agent Engine", () => {
   });
 
   it("should flag human approval if generated amount exceeds limits", async () => {
-    let triggeredHumanApproval = false;
-
-    // Run multiple iterations to verify threshold triggers
-    for (let i = 0; i < 50; i++) {
-      const result = await executeAgentReasoning(mockAgent, 50, 100);
-      if (result.requiresHumanApproval) {
-        triggeredHumanApproval = true;
-        expect(result.approvalAmount).toBeGreaterThan(50);
-        break;
-      }
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
+    try {
+      const result = await executeAgentReasoning(mockAgent, 5000, 5000);
+      expect(result.requiresHumanApproval).toBe(true);
+      expect(result.approvalAmount).toBe(800);
+      expect(result.amount).toBeUndefined();
+    } finally {
+      random.mockRestore();
     }
-
-    expect(triggeredHumanApproval).toBe(true);
   });
 });
